@@ -1,31 +1,34 @@
 /**
  * Usage analytics dashboard for Oukeyji Board.
- * Provides a webview showing learning progress and statistics.
+ * Provides a webview showing learning progress and SM-2 statistics.
  */
 import * as vscode from 'vscode';
 import { CommandTracker, TrackingStats } from '../learning/commands';
 import { AnnotationManager } from '../learning/annotations';
 import { ConflictDetector } from '../context/conflict-detector';
+import { LearningLevel, SpacedRepetitionRecord } from '../learning/tracker';
 
 /**
  * Interface for learning trackers compatible with the dashboard.
  */
-interface LearningTrackerLike {
+interface LearningTrackerInterface {
   getStats(): {
     total: number;
     mastered: number;
+    dueForReview: number;
     recentlyUsed: Array<{
       id: string;
-      level: string;
+      level: LearningLevel;
       count: number;
       streak: number;
       lastUsed: number;
     }>;
-    byLevel?: Record<string, number>;
+    byLevel: Record<LearningLevel, number>;
   };
+  getDueForReview(): SpacedRepetitionRecord[];
   shouldShow(id: string): boolean;
   reset(): void;
-  demote?(id: string): void;
+  demote(id: string): void;
 }
 
 /**
@@ -35,13 +38,13 @@ export class AnalyticsDashboard {
   private static instance: AnalyticsDashboard | undefined;
   private panel: vscode.WebviewPanel | undefined;
 
-  private readonly tracker: LearningTrackerLike;
+  private readonly tracker: LearningTrackerInterface;
   private readonly commandTracker: CommandTracker;
   private readonly annotations: AnnotationManager;
   private readonly conflicts: ConflictDetector;
 
   private constructor(
-    tracker: LearningTrackerLike,
+    tracker: LearningTrackerInterface,
     commandTracker: CommandTracker,
     annotations: AnnotationManager,
     conflicts: ConflictDetector
@@ -53,7 +56,7 @@ export class AnalyticsDashboard {
   }
 
   static create(
-    tracker: LearningTrackerLike,
+    tracker: LearningTrackerInterface,
     commandTracker: CommandTracker,
     annotations: AnnotationManager,
     conflicts: ConflictDetector
@@ -97,8 +100,9 @@ export class AnalyticsDashboard {
           await this.refresh();
           break;
         case 'demote':
-          this.tracker.demote?.(message.shortcutId);
+          this.tracker.demote(message.shortcutId);
           await this.refresh();
+          vscode.window.showInformationMessage(`Reset "${message.shortcutId}" for review`);
           break;
         case 'openAnnotations':
           this.annotations.openFile();
@@ -113,20 +117,22 @@ export class AnalyticsDashboard {
     if (!this.panel) return;
 
     const stats = this.tracker.getStats();
+    const dueForReview = this.tracker.getDueForReview();
     const commandStats = this.commandTracker.getStats();
     const allAnnotations = this.annotations.getAll();
     const allConflicts = await this.conflicts.getAllConflicts();
 
-    this.panel.webview.html = this.getHtml(stats, commandStats, allAnnotations, allConflicts);
+    this.panel.webview.html = this.getHtml(stats, dueForReview, commandStats, allAnnotations, allConflicts);
   }
 
   private getHtml(
-    stats: ReturnType<LearningTrackerLike['getStats']>,
+    stats: ReturnType<LearningTrackerInterface['getStats']>,
+    dueForReview: SpacedRepetitionRecord[],
     commandStats: TrackingStats,
     annotations: ReturnType<AnnotationManager['getAll']>,
     conflicts: Awaited<ReturnType<ConflictDetector['getAllConflicts']>>
   ): string {
-    const levelColors = {
+    const levelColors: Record<LearningLevel, string> = {
       new: '#888',
       learning: '#f59e0b',
       familiar: '#3b82f6',
@@ -136,36 +142,51 @@ export class AnalyticsDashboard {
 
     const recentHtml = stats.recentlyUsed.map(r => `
       <tr>
-        <td><code>${r.id}</code></td>
-        <td><span class="level" style="background:${levelColors[r.level as keyof typeof levelColors] ?? '#888'}">${r.level}</span></td>
+        <td><code>${this.escapeHtml(r.id)}</code></td>
+        <td><span class="level" style="background:${levelColors[r.level]}">${r.level}</span></td>
         <td>${r.count}</td>
-        <td>${r.streak}d</td>
+        <td>${r.streak > 0 ? r.streak + '×' : '-'}</td>
         <td>${this.formatRelativeTime(r.lastUsed)}</td>
+        <td><button class="small" onclick="demote('${this.escapeHtml(r.id)}')">Reset</button></td>
+      </tr>
+    `).join('');
+
+    const dueHtml = dueForReview.slice(0, 5).map(r => `
+      <tr>
+        <td><code>${this.escapeHtml(r.id)}</code></td>
+        <td>${r.interval}d interval</td>
+        <td>${this.formatOverdue(r.nextReviewDue)}</td>
+        <td><button class="small primary" onclick="practiceShortcut('${this.escapeHtml(r.id)}')">Practice</button></td>
       </tr>
     `).join('');
 
     const missedHtml = commandStats.topMissed.slice(0, 5).map(m => `
       <tr>
-        <td><code>${m.command}</code></td>
+        <td><code>${this.escapeHtml(m.command)}</code></td>
         <td>${m.count}</td>
       </tr>
     `).join('');
 
     const annotationsHtml = annotations.slice(0, 5).map(a => `
       <tr>
-        <td>${a.keys || a.command}</td>
+        <td>${this.escapeHtml(a.keys ?? a.command ?? '-')}</td>
         <td><span class="priority priority-${a.priority}">${a.priority}</span></td>
-        <td>${a.note || '-'}</td>
+        <td>${this.escapeHtml(a.note ?? '-')}</td>
       </tr>
     `).join('');
 
     const conflictsHtml = conflicts.slice(0, 5).map(c => `
       <tr>
-        <td><code>${c.key}</code></td>
+        <td><code>${this.escapeHtml(c.key)}</code></td>
         <td>${c.bindings.length}</td>
         <td><span class="conflict-type">${c.conflictType}</span></td>
       </tr>
     `).join('');
+
+    // Calculate retention rate (shortcuts not due / total tracked)
+    const retentionRate = stats.total > 0 
+      ? Math.round(((stats.total - stats.dueForReview) / stats.total) * 100)
+      : 100;
 
     return `<!DOCTYPE html>
 <html>
@@ -178,6 +199,7 @@ export class AnalyticsDashboard {
       padding: 20px;
       color: var(--vscode-foreground);
       background: var(--vscode-editor-background);
+      line-height: 1.5;
     }
     h1 { margin-bottom: 10px; }
     h2 { 
@@ -188,7 +210,7 @@ export class AnalyticsDashboard {
     }
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
       gap: 15px;
       margin: 20px 0;
     }
@@ -197,6 +219,14 @@ export class AnalyticsDashboard {
       padding: 15px;
       border-radius: 8px;
       text-align: center;
+    }
+    .stat-card.highlight {
+      background: var(--vscode-inputValidation-infoBackground);
+      border: 1px solid var(--vscode-inputValidation-infoBorder);
+    }
+    .stat-card.warning {
+      background: var(--vscode-inputValidation-warningBackground);
+      border: 1px solid var(--vscode-inputValidation-warningBorder);
     }
     .stat-value {
       font-size: 2em;
@@ -222,6 +252,23 @@ export class AnalyticsDashboard {
       font-size: 0.8em;
       color: white;
       min-width: 40px;
+    }
+    .level-legend {
+      display: flex;
+      gap: 15px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      font-size: 0.85em;
+    }
+    .level-legend-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .level-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
     }
     table {
       width: 100%;
@@ -278,7 +325,14 @@ export class AnalyticsDashboard {
     button:hover {
       background: var(--vscode-button-hoverBackground);
     }
-    .danger {
+    button.small {
+      padding: 4px 8px;
+      font-size: 0.85em;
+    }
+    button.primary {
+      background: var(--vscode-button-background);
+    }
+    button.danger {
       background: #ef4444;
     }
     .empty {
@@ -291,6 +345,26 @@ export class AnalyticsDashboard {
       font-size: 0.9em;
       margin-bottom: 10px;
     }
+    .overdue {
+      color: #ef4444;
+      font-weight: bold;
+    }
+    .due-soon {
+      color: #f59e0b;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .badge {
+      background: #ef4444;
+      color: white;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 0.8em;
+      margin-left: 8px;
+    }
   </style>
 </head>
 <body>
@@ -302,20 +376,20 @@ export class AnalyticsDashboard {
       <div class="stat-label">Shortcuts Tracked</div>
     </div>
     <div class="stat-card">
-      <div class="stat-value">${stats.mastered ?? stats.byLevel?.mastered ?? 0}</div>
+      <div class="stat-value">${stats.mastered}</div>
       <div class="stat-label">Mastered</div>
     </div>
+    <div class="stat-card ${stats.dueForReview > 0 ? 'warning' : ''}">
+      <div class="stat-value">${stats.dueForReview}</div>
+      <div class="stat-label">Due for Review</div>
+    </div>
     <div class="stat-card">
-      <div class="stat-value">${commandStats.total}</div>
-      <div class="stat-label">Commands Tracked</div>
+      <div class="stat-value">${retentionRate}%</div>
+      <div class="stat-label">Retention</div>
     </div>
     <div class="stat-card">
       <div class="stat-value">${commandStats.missedOpportunities}</div>
       <div class="stat-label">Missed Opportunities</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-value">${commandStats.withKeybinding > 0 ? Math.round((commandStats.usedKeybinding / commandStats.withKeybinding) * 100) : 100}%</div>
-      <div class="stat-label">Keybinding Usage</div>
     </div>
     <div class="stat-card">
       <div class="stat-value">${conflicts.length}</div>
@@ -323,21 +397,42 @@ export class AnalyticsDashboard {
     </div>
   </div>
 
-  <p class="hint">Tracking mode: ${commandStats.trackingMode} (${Math.round(commandStats.avgConfidence * 100)}% avg confidence)</p>
+  <p class="hint">
+    Tracking mode: ${commandStats.trackingMode} 
+    ${commandStats.trackingMode !== 'off' ? `(${Math.round(commandStats.avgConfidence * 100)}% avg confidence)` : ''}
+  </p>
 
-  ${stats.byLevel ? `
   <h2>Learning Progress</h2>
+  ${stats.total > 0 ? `
   <div class="level-bar">
     ${Object.entries(stats.byLevel).map(([level, count]) => 
-      count > 0 ? '<div class="level-segment" style="flex:' + count + ';background:' + (levelColors[level as keyof typeof levelColors] ?? '#888') + '">' + count + '</div>' : ''
+      count > 0 ? `<div class="level-segment" style="flex:${count};background:${levelColors[level as LearningLevel]}">${count}</div>` : ''
     ).join('')}
   </div>
+  <div class="level-legend">
+    <div class="level-legend-item"><div class="level-dot" style="background:${levelColors.new}"></div> New</div>
+    <div class="level-legend-item"><div class="level-dot" style="background:${levelColors.learning}"></div> Learning</div>
+    <div class="level-legend-item"><div class="level-dot" style="background:${levelColors.familiar}"></div> Familiar</div>
+    <div class="level-legend-item"><div class="level-dot" style="background:${levelColors.known}"></div> Known</div>
+    <div class="level-legend-item"><div class="level-dot" style="background:${levelColors.mastered}"></div> Mastered</div>
+  </div>
+  ` : '<div class="empty">No shortcuts tracked yet. Start using keybindings!</div>'}
+
+  ${dueForReview.length > 0 ? `
+  <h2 class="section-header">
+    <span>Due for Review <span class="badge">${dueForReview.length}</span></span>
+  </h2>
+  <p class="hint">These shortcuts need practice to maintain retention.</p>
+  <table>
+    <tr><th>Shortcut</th><th>Interval</th><th>Status</th><th></th></tr>
+    ${dueHtml}
+  </table>
   ` : ''}
 
   <h2>Recently Used</h2>
   ${stats.recentlyUsed.length > 0 ? `
   <table>
-    <tr><th>Shortcut</th><th>Level</th><th>Uses</th><th>Streak</th><th>Last Used</th></tr>
+    <tr><th>Shortcut</th><th>Level</th><th>Uses</th><th>Streak</th><th>Last Used</th><th></th></tr>
     ${recentHtml}
   </table>
   ` : '<div class="empty">No shortcuts tracked yet. Start using keybindings!</div>'}
@@ -386,12 +481,30 @@ export class AnalyticsDashboard {
       }
     }
     
+    function demote(shortcutId) {
+      vscode.postMessage({ command: 'demote', shortcutId });
+    }
+    
+    function practiceShortcut(shortcutId) {
+      // Could open a practice modal or navigate to the shortcut
+      vscode.postMessage({ command: 'practice', shortcutId });
+    }
+    
     function openAnnotations() {
       vscode.postMessage({ command: 'openAnnotations' });
     }
   </script>
 </body>
 </html>`;
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
   }
 
   private formatRelativeTime(timestamp: number): string {
@@ -404,6 +517,33 @@ export class AnalyticsDashboard {
     if (hours > 0) return `${hours}h ago`;
     if (minutes > 0) return `${minutes}m ago`;
     return 'just now';
+  }
+
+  private formatOverdue(nextReviewDue: number): string {
+    const now = Date.now();
+    const diff = now - nextReviewDue;
+    
+    if (diff <= 0) {
+      // Not overdue yet, due soon
+      const hoursUntil = Math.floor(-diff / 3600000);
+      if (hoursUntil < 24) {
+        return `<span class="due-soon">Due in ${hoursUntil}h</span>`;
+      }
+      const daysUntil = Math.floor(-diff / 86400000);
+      return `<span class="due-soon">Due in ${daysUntil}d</span>`;
+    }
+    
+    // Overdue
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+    
+    if (days > 0) {
+      return `<span class="overdue">${days}d overdue</span>`;
+    }
+    if (hours > 0) {
+      return `<span class="overdue">${hours}h overdue</span>`;
+    }
+    return `<span class="overdue">Just due</span>`;
   }
 
   dispose(): void {
