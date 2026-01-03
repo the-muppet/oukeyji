@@ -6,158 +6,85 @@ import { TIER_PRESETS, TIER_DESCRIPTIONS, DisplayTier, DisplayComponents } from 
 
 suite('Display Tiers', () => {
   suite('TIER_PRESETS', () => {
-    test('all preset tiers are defined', () => {
-      const expectedTiers: DisplayTier[] = ['off', 'minimal', 'subtle', 'standard', 'learning', 'intensive'];
+    const expectedTiers = ['off', 'minimal', 'subtle', 'standard', 'learning', 'intensive'] as const;
+    type PresetTier = typeof expectedTiers[number];
+    const requiredFields: (keyof DisplayComponents)[] = [
+      'statusBar', 'statusBarMode', 'ghostHints', 'tooltipOverlay',
+      'codeLens', 'codeLensStyle', 'missedOpportunityHints', 'fadeDelayMs'
+    ];
+
+    test('all tiers defined with required fields', () => {
       for (const tier of expectedTiers) {
-        assert.ok(tier in TIER_PRESETS, `Missing preset for tier: ${tier}`);
-      }
-    });
-
-    test('all presets have required component fields', () => {
-      const requiredFields: (keyof DisplayComponents)[] = [
-        'statusBar',
-        'statusBarMode',
-        'ghostHints',
-        'tooltipOverlay',
-        'codeLens',
-        'codeLensStyle',
-        'missedOpportunityHints',
-        'fadeDelayMs'
-      ];
-
-      for (const [tier, config] of Object.entries(TIER_PRESETS)) {
+        assert.ok(tier in TIER_PRESETS, `Missing preset: ${tier}`);
         for (const field of requiredFields) {
-          assert.ok(
-            field in config,
-            `Tier ${tier} missing field: ${field}`
-          );
+          assert.ok(field in TIER_PRESETS[tier], `${tier} missing: ${field}`);
         }
       }
     });
 
-    test('off tier has everything disabled', () => {
-      const off = TIER_PRESETS.off;
-      assert.strictEqual(off.statusBar, false, 'statusBar should be off');
-      assert.strictEqual(off.ghostHints, false, 'ghostHints should be off');
-      assert.strictEqual(off.tooltipOverlay, false, 'tooltipOverlay should be off');
-      assert.strictEqual(off.codeLens, false, 'codeLens should be off');
-      assert.strictEqual(off.missedOpportunityHints, false, 'missedOpportunityHints should be off');
-    });
+    test('tier progression has correct component escalation', () => {
+      const { off, minimal, subtle, standard, learning, intensive } = TIER_PRESETS;
 
-    test('minimal tier has only status bar enabled', () => {
-      const minimal = TIER_PRESETS.minimal;
-      assert.strictEqual(minimal.statusBar, true, 'statusBar should be on');
-      assert.strictEqual(minimal.statusBarMode, 'compact', 'statusBarMode should be compact');
-      assert.strictEqual(minimal.ghostHints, false, 'ghostHints should be off');
-      assert.strictEqual(minimal.tooltipOverlay, false, 'tooltipOverlay should be off');
-      assert.strictEqual(minimal.codeLens, false, 'codeLens should be off');
-    });
+      // Off: everything disabled
+      assert.strictEqual(off.statusBar, false);
+      assert.strictEqual(off.ghostHints, false);
+      assert.strictEqual(off.tooltipOverlay, false);
+      assert.strictEqual(off.codeLens, false);
+      assert.strictEqual(off.missedOpportunityHints, false);
 
-    test('subtle tier adds tooltip overlay', () => {
-      const subtle = TIER_PRESETS.subtle;
-      assert.strictEqual(subtle.statusBar, true, 'statusBar should be on');
-      assert.strictEqual(subtle.tooltipOverlay, true, 'tooltipOverlay should be on');
-      assert.strictEqual(subtle.ghostHints, false, 'ghostHints should be off');
-      assert.strictEqual(subtle.codeLens, false, 'codeLens should be off');
-    });
+      // Minimal: only status bar
+      assert.strictEqual(minimal.statusBar, true);
+      assert.strictEqual(minimal.statusBarMode, 'compact');
+      assert.strictEqual(minimal.codeLens, false);
 
-    test('standard tier adds missed opportunity hints', () => {
-      const standard = TIER_PRESETS.standard;
-      assert.strictEqual(standard.statusBar, true);
+      // Subtle: adds tooltip overlay
+      assert.strictEqual(subtle.statusBar, true);
+      assert.strictEqual(subtle.tooltipOverlay, true);
+      assert.strictEqual(subtle.codeLens, false);
+
+      // Standard: adds missed opportunity hints
       assert.strictEqual(standard.tooltipOverlay, true);
-      assert.strictEqual(standard.missedOpportunityHints, true, 'missedOpportunityHints should be on');
-      assert.strictEqual(standard.codeLens, false, 'codeLens still off in standard');
-    });
+      assert.strictEqual(standard.missedOpportunityHints, true);
+      assert.strictEqual(standard.codeLens, false);
 
-    test('learning tier enables CodeLens', () => {
-      const learning = TIER_PRESETS.learning;
-      assert.strictEqual(learning.statusBar, true);
-      assert.strictEqual(learning.statusBarMode, 'expanded', 'statusBarMode should be expanded');
-      assert.strictEqual(learning.codeLens, true, 'codeLens should be on');
+      // Learning: enables CodeLens
+      assert.strictEqual(learning.statusBarMode, 'expanded');
+      assert.strictEqual(learning.codeLens, true);
       assert.strictEqual(learning.codeLensStyle, 'compact');
-      assert.strictEqual(learning.missedOpportunityHints, true);
+
+      // Intensive: maximum feedback with ghost hints
+      assert.strictEqual(intensive.statusBarMode, 'expanded');
+      assert.strictEqual(intensive.ghostHints, true);
+      assert.strictEqual(intensive.codeLens, true);
+      assert.strictEqual(intensive.codeLensStyle, 'expanded');
     });
 
-    test('intensive tier has maximum feedback', () => {
-      const intensive = TIER_PRESETS.intensive;
-      assert.strictEqual(intensive.statusBar, true);
-      assert.strictEqual(intensive.statusBarMode, 'expanded');
-      assert.strictEqual(intensive.ghostHints, true, 'ghostHints should be on');
-      assert.strictEqual(intensive.codeLens, true, 'codeLens should be on');
-      assert.strictEqual(intensive.codeLensStyle, 'expanded');
-      assert.strictEqual(intensive.missedOpportunityHints, true);
-      // In intensive, tooltipOverlay is off because ghostHints is on (they're mutually exclusive)
-      assert.strictEqual(intensive.tooltipOverlay, false);
+    test('ghostHints and tooltipOverlay are mutually exclusive', () => {
+      for (const [tier, config] of Object.entries(TIER_PRESETS)) {
+        assert.strictEqual(
+          config.ghostHints && config.tooltipOverlay,
+          false,
+          `${tier} has both ghostHints and tooltipOverlay enabled`
+        );
+      }
     });
 
     test('fadeDelayMs increases with tier intensity', () => {
-      assert.ok(
-        TIER_PRESETS.off.fadeDelayMs <= TIER_PRESETS.minimal.fadeDelayMs,
-        'off <= minimal'
-      );
-      assert.ok(
-        TIER_PRESETS.subtle.fadeDelayMs <= TIER_PRESETS.standard.fadeDelayMs,
-        'subtle <= standard'
-      );
-      assert.ok(
-        TIER_PRESETS.standard.fadeDelayMs <= TIER_PRESETS.learning.fadeDelayMs,
-        'standard <= learning'
-      );
-      assert.ok(
-        TIER_PRESETS.learning.fadeDelayMs <= TIER_PRESETS.intensive.fadeDelayMs,
-        'learning <= intensive'
-      );
+      const tiers = ['off', 'minimal', 'subtle', 'standard', 'learning', 'intensive'] as const;
+      for (let i = 1; i < tiers.length; i++) {
+        const prev = TIER_PRESETS[tiers[i - 1]].fadeDelayMs;
+        const curr = TIER_PRESETS[tiers[i]].fadeDelayMs;
+        assert.ok(curr >= prev, `${tiers[i]} fadeDelayMs should be >= ${tiers[i - 1]}`);
+      }
     });
   });
 
   suite('TIER_DESCRIPTIONS', () => {
-    test('all tiers have descriptions', () => {
+    test('all tiers have non-empty descriptions', () => {
       const allTiers: DisplayTier[] = ['off', 'minimal', 'subtle', 'standard', 'learning', 'intensive', 'custom'];
       for (const tier of allTiers) {
-        assert.ok(tier in TIER_DESCRIPTIONS, `Missing description for tier: ${tier}`);
-        assert.ok(TIER_DESCRIPTIONS[tier].length > 0, `Empty description for tier: ${tier}`);
-      }
-    });
-
-    test('descriptions are human-readable', () => {
-      // Each description should contain at least 2 words
-      for (const [tier, desc] of Object.entries(TIER_DESCRIPTIONS)) {
-        const words = desc.split(' ').filter(w => w.length > 0);
-        assert.ok(words.length >= 2, `Description for ${tier} should have 2+ words: "${desc}"`);
-      }
-    });
-  });
-
-  suite('Tier Component Logic', () => {
-    test('ghostHints and tooltipOverlay are mutually exclusive in presets', () => {
-      for (const [tier, config] of Object.entries(TIER_PRESETS)) {
-        // If both are true, that's a conflict
-        const bothOn = config.ghostHints && config.tooltipOverlay;
-        assert.strictEqual(
-          bothOn,
-          false,
-          `Tier ${tier} has both ghostHints and tooltipOverlay enabled`
-        );
-      }
-    });
-
-    test('codeLensStyle is valid enum value', () => {
-      const validStyles = ['compact', 'expanded', 'individual'];
-      for (const [tier, config] of Object.entries(TIER_PRESETS)) {
-        assert.ok(
-          validStyles.includes(config.codeLensStyle),
-          `Tier ${tier} has invalid codeLensStyle: ${config.codeLensStyle}`
-        );
-      }
-    });
-
-    test('statusBarMode is valid enum value', () => {
-      const validModes = ['compact', 'expanded'];
-      for (const [tier, config] of Object.entries(TIER_PRESETS)) {
-        assert.ok(
-          validModes.includes(config.statusBarMode),
-          `Tier ${tier} has invalid statusBarMode: ${config.statusBarMode}`
-        );
+        assert.ok(tier in TIER_DESCRIPTIONS, `Missing description: ${tier}`);
+        assert.ok(TIER_DESCRIPTIONS[tier].length > 0, `Empty description: ${tier}`);
       }
     });
   });

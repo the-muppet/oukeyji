@@ -9,42 +9,20 @@ suite('Annotations', () => {
     test('returns 0 for unknown command', () => {
       const manager = new AnnotationManager();
       const boost = getAnnotationBoost('unknown.command', manager);
-      assert.strictEqual(boost, 0, 'Should return 0 for unknown command');
+      assert.strictEqual(boost, 0);
       manager.dispose();
     });
 
     test('returns correct boost for priority levels', () => {
       const manager = new AnnotationManager();
 
-      // Add annotations with different priorities
-      const highPriority: ShortcutAnnotation = {
-        id: 'test-high',
-        command: 'test.high',
-        priority: 'high',
-        created: Date.now()
-      };
+      manager.set({ id: 'test-high', command: 'test.high', priority: 'high', created: Date.now() });
+      manager.set({ id: 'test-med', command: 'test.medium', priority: 'medium', created: Date.now() });
+      manager.set({ id: 'test-low', command: 'test.low', priority: 'low', created: Date.now() });
 
-      const medPriority: ShortcutAnnotation = {
-        id: 'test-med',
-        command: 'test.medium',
-        priority: 'medium',
-        created: Date.now()
-      };
-
-      const lowPriority: ShortcutAnnotation = {
-        id: 'test-low',
-        command: 'test.low',
-        priority: 'low',
-        created: Date.now()
-      };
-
-      manager.set(highPriority);
-      manager.set(medPriority);
-      manager.set(lowPriority);
-
-      assert.strictEqual(getAnnotationBoost('test.high', manager), 50, 'High priority should give 50 boost');
-      assert.strictEqual(getAnnotationBoost('test.medium', manager), 30, 'Medium priority should give 30 boost');
-      assert.strictEqual(getAnnotationBoost('test.low', manager), 10, 'Low priority should give 10 boost');
+      assert.strictEqual(getAnnotationBoost('test.high', manager), 50);
+      assert.strictEqual(getAnnotationBoost('test.medium', manager), 30);
+      assert.strictEqual(getAnnotationBoost('test.low', manager), 10);
 
       manager.dispose();
     });
@@ -61,10 +39,9 @@ suite('Annotations', () => {
       manager.dispose();
     });
 
-    test('getAll returns empty array initially', () => {
-      // Note: May not be empty if there's a saved file
+    test('getAll returns array', () => {
       const all = manager.getAll();
-      assert.ok(Array.isArray(all), 'Should return an array');
+      assert.ok(Array.isArray(all));
     });
 
     test('set and get annotation', () => {
@@ -78,25 +55,18 @@ suite('Annotations', () => {
       manager.set(annotation);
       const retrieved = manager.get('test-1');
 
-      assert.ok(retrieved, 'Should retrieve the annotation');
+      assert.ok(retrieved);
       assert.strictEqual(retrieved?.command, 'test.command');
       assert.strictEqual(retrieved?.priority, 'high');
     });
 
     test('delete annotation', () => {
-      const annotation: ShortcutAnnotation = {
-        id: 'test-delete',
-        command: 'test.delete',
-        priority: 'low',
-        created: Date.now()
-      };
-
-      manager.set(annotation);
-      assert.ok(manager.get('test-delete'), 'Should exist after set');
+      manager.set({ id: 'test-delete', command: 'test.delete', priority: 'low', created: Date.now() });
+      assert.ok(manager.get('test-delete'));
 
       const deleted = manager.delete('test-delete');
-      assert.ok(deleted, 'Delete should return true');
-      assert.strictEqual(manager.get('test-delete'), undefined, 'Should be gone after delete');
+      assert.ok(deleted);
+      assert.strictEqual(manager.get('test-delete'), undefined);
     });
 
     test('getPrioritized sorts by priority', () => {
@@ -105,14 +75,12 @@ suite('Annotations', () => {
       manager.set({ id: 'med', command: 'c', priority: 'medium', created: Date.now() });
 
       const prioritized = manager.getPrioritized();
+      const highIdx = prioritized.findIndex(a => a.id === 'high');
+      const medIdx = prioritized.findIndex(a => a.id === 'med');
+      const lowIdx = prioritized.findIndex(a => a.id === 'low');
 
-      // High should come first
-      const highIndex = prioritized.findIndex(a => a.id === 'high');
-      const medIndex = prioritized.findIndex(a => a.id === 'med');
-      const lowIndex = prioritized.findIndex(a => a.id === 'low');
-
-      assert.ok(highIndex < medIndex, 'High priority should come before medium');
-      assert.ok(medIndex < lowIndex, 'Medium priority should come before low');
+      assert.ok(highIdx < medIdx);
+      assert.ok(medIdx < lowIdx);
     });
 
     test('getByTag filters correctly', () => {
@@ -120,7 +88,7 @@ suite('Annotations', () => {
       manager.set({ id: 'untagged', command: 'b', priority: 'high', created: Date.now() });
 
       const tagged = manager.getByTag('navigation');
-      assert.strictEqual(tagged.length, 1, 'Should find one tagged annotation');
+      assert.strictEqual(tagged.length, 1);
       assert.strictEqual(tagged[0].id, 'tagged');
     });
 
@@ -129,13 +97,10 @@ suite('Annotations', () => {
       manager.set({ id: 't2', command: 'b', priority: 'high', tags: ['nav', 'urgent'], created: Date.now() });
 
       const tags = manager.getAllTags();
-      assert.ok(tags.includes('nav'), 'Should include nav');
-      assert.ok(tags.includes('learn'), 'Should include learn');
-      assert.ok(tags.includes('urgent'), 'Should include urgent');
-
-      // Should be unique
-      const navCount = tags.filter(t => t === 'nav').length;
-      assert.strictEqual(navCount, 1, 'Tags should be unique');
+      assert.ok(tags.includes('nav'));
+      assert.ok(tags.includes('learn'));
+      assert.ok(tags.includes('urgent'));
+      assert.strictEqual(tags.filter(t => t === 'nav').length, 1);
     });
   });
 });

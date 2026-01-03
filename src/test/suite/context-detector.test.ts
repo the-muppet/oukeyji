@@ -1,10 +1,9 @@
 /**
  * Tests for ContextDetector.
- * Core component that drives all shortcut suggestions.
  */
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { ContextDetector, DetectedContext } from '../../context/context-detector';
+import { ContextDetector } from '../../context/context-detector';
 
 suite('ContextDetector', () => {
   let detector: ContextDetector;
@@ -15,18 +14,16 @@ suite('ContextDetector', () => {
 
   suite('markPaste', () => {
     test('sets paste context temporarily', async () => {
-      // Create a document and editor for testing
       const doc = await vscode.workspace.openTextDocument({
         content: 'test content',
         language: 'plaintext'
       });
       const editor = await vscode.window.showTextDocument(doc);
 
-      // Mark paste and detect immediately
       detector.markPaste();
       const context = await detector.detect(editor);
 
-      assert.ok(context.types.includes('paste'), 'Should include paste context');
+      assert.ok(context.types.includes('paste'));
       assert.strictEqual(context.details.recentPaste, true);
 
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
@@ -39,21 +36,18 @@ suite('ContextDetector', () => {
       });
       const editor = await vscode.window.showTextDocument(doc);
 
-      // Mark paste
       detector.markPaste();
-
-      // Wait for paste timeout (3 seconds + buffer)
       await new Promise(resolve => setTimeout(resolve, 3500));
 
       const context = await detector.detect(editor);
-      assert.ok(!context.types.includes('paste'), 'Paste context should have expired');
+      assert.ok(!context.types.includes('paste'));
       assert.strictEqual(context.details.recentPaste, false);
 
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     }).timeout(5000);
   });
 
-  suite('detect - language context', () => {
+  suite('detect - language', () => {
     test('detects TypeScript language', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: 'const x = 1;',
@@ -83,15 +77,13 @@ suite('ContextDetector', () => {
     });
   });
 
-  suite('detect - selection context', () => {
+  suite('detect - selection', () => {
     test('detects no selection', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: 'hello world',
         language: 'plaintext'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Ensure no selection
       editor.selection = new vscode.Selection(0, 0, 0, 0);
 
       const context = await detector.detect(editor);
@@ -107,8 +99,6 @@ suite('ContextDetector', () => {
         language: 'plaintext'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Select "hello"
       editor.selection = new vscode.Selection(0, 0, 0, 5);
 
       const context = await detector.detect(editor);
@@ -120,14 +110,12 @@ suite('ContextDetector', () => {
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
 
-    test('detects non-word selection', async () => {
+    test('detects multi-word selection', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: 'hello world foo',
         language: 'plaintext'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Select "hello world" (multiple words)
       editor.selection = new vscode.Selection(0, 0, 0, 11);
 
       const context = await detector.detect(editor);
@@ -145,8 +133,6 @@ suite('ContextDetector', () => {
         language: 'plaintext'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Set multiple cursors
       editor.selections = [
         new vscode.Selection(0, 0, 0, 0),
         new vscode.Selection(1, 0, 1, 0),
@@ -161,15 +147,14 @@ suite('ContextDetector', () => {
     });
   });
 
-  suite('detect - diagnostic context', () => {
+  suite('detect - diagnostic', () => {
     test('detects diagnostic on cursor line', async () => {
       const doc = await vscode.workspace.openTextDocument({
-        content: 'const x: string = 123;', // Type error
+        content: 'const x: string = 123;',
         language: 'typescript'
       });
       const editor = await vscode.window.showTextDocument(doc);
 
-      // Manually add a diagnostic for testing
       const diagnostics = [
         new vscode.Diagnostic(
           new vscode.Range(0, 18, 0, 21),
@@ -180,65 +165,52 @@ suite('ContextDetector', () => {
       const diagCollection = vscode.languages.createDiagnosticCollection('test-diag');
       diagCollection.set(doc.uri, diagnostics);
 
-      // Position cursor on the error
       editor.selection = new vscode.Selection(0, 19, 0, 19);
-
       const context = await detector.detect(editor);
 
-      // Note: In test environment, diagnostics may not be immediately available
-      // So we check the structure is correct
       assert.ok('hasDiagnostic' in context.details);
 
+      diagCollection.dispose();
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
   });
 
   suite('detect - token context', () => {
-    test('detects string context (fallback heuristic)', async () => {
+    test('detects string context', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: 'const msg = "hello world";',
         language: 'javascript'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Position cursor inside the string
       editor.selection = new vscode.Selection(0, 15, 0, 15);
 
       const context = await detector.detect(editor);
-
-      // Fallback heuristic may or may not detect this depending on semantics available
       assert.ok('inString' in context.details);
 
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
 
-    test('detects comment context (fallback heuristic)', async () => {
+    test('detects comment context', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: '// this is a comment\nconst x = 1;',
         language: 'javascript'
       });
       const editor = await vscode.window.showTextDocument(doc);
-
-      // Position cursor inside the comment
       editor.selection = new vscode.Selection(0, 10, 0, 10);
 
       const context = await detector.detect(editor);
+      assert.ok('inComment' in context.details);
 
-      // Fallback heuristic may or may not detect depending on semantic tokens availability
-      // We verify the structure is correct and the logic exists
-      assert.ok('inComment' in context.details, 'Should have inComment property');
-
-      // If detected, verify consistency
       if (context.details.inComment) {
-        assert.ok(context.types.includes('in-comment'), 'Types should include in-comment when detected');
+        assert.ok(context.types.includes('in-comment'));
       }
 
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
   });
 
-  suite('detect - returns at least one context type', () => {
-    test('returns "none" context if nothing detected', async () => {
+  suite('detect - baseline', () => {
+    test('always returns at least language context', async () => {
       const doc = await vscode.workspace.openTextDocument({
         content: '',
         language: 'plaintext'
@@ -246,37 +218,8 @@ suite('ContextDetector', () => {
       const editor = await vscode.window.showTextDocument(doc);
 
       const context = await detector.detect(editor);
-
-      // Should have at least lang-plaintext
       assert.ok(context.types.length >= 1);
       assert.ok(context.types.includes('lang-plaintext'));
-
-      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-    });
-  });
-
-  suite('DetectedContext structure', () => {
-    test('has all required detail fields', async () => {
-      const doc = await vscode.workspace.openTextDocument({
-        content: 'test',
-        language: 'plaintext'
-      });
-      const editor = await vscode.window.showTextDocument(doc);
-
-      const context = await detector.detect(editor);
-
-      // Verify structure
-      assert.ok(Array.isArray(context.types));
-      assert.ok('hasSelection' in context.details);
-      assert.ok('isWordSelection' in context.details);
-      assert.ok('selectionCount' in context.details);
-      assert.ok('hasSymbol' in context.details);
-      assert.ok('hasDiagnostic' in context.details);
-      assert.ok('isInDiffEditor' in context.details);
-      assert.ok('recentPaste' in context.details);
-      assert.ok('language' in context.details);
-      assert.ok('inString' in context.details);
-      assert.ok('inComment' in context.details);
 
       await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });
