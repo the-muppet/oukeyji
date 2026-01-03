@@ -5,10 +5,6 @@
 import * as vscode from 'vscode';
 import { ConflictDetector, KeybindingEntry } from '../context/conflict-detector';
 
-// =============================================================================
-// Types
-// =============================================================================
-
 export type TrackingMode = 'off' | 'auto' | 'full';
 
 export interface CommandExecution {
@@ -618,10 +614,6 @@ export class CommandTracker {
   }
 }
 
-// =============================================================================
-// NextTimeTry - Missed Opportunity Notifier
-// =============================================================================
-
 export class NextTimeTry {
   private enabled = true;
   private cooldown = new Map<string, number>();
@@ -676,10 +668,6 @@ export class NextTimeTry {
     this.disposables.forEach(d => d.dispose());
   }
 }
-
-// =============================================================================
-// Registration Helper
-// =============================================================================
 
 /**
  * Creates and registers command tracker with all commands.
