@@ -1,10 +1,10 @@
 /**
- * Tests for learning tracker with spaced repetition.
+ * Tests for LearningTracker.
  * Uses a mock ExtensionContext for storage.
  */
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { CommandTracker } from '../../learning/tracker';
+import { LearningTracker, LearningLevel } from '../../learning/tracker';
 
 /**
  * Creates a mock ExtensionContext with in-memory globalState.
@@ -26,7 +26,6 @@ function createMockContext(): vscode.ExtensionContext {
       },
       setKeysForSync(): void {}
     },
-    // Minimal mock - only globalState is used by CommandTracker
     subscriptions: [],
     workspaceState: {} as vscode.Memento,
     extensionPath: '',
@@ -46,13 +45,13 @@ function createMockContext(): vscode.ExtensionContext {
   } as vscode.ExtensionContext;
 }
 
-suite('CommandTracker', () => {
-  let tracker: CommandTracker;
+suite('LearningTracker', () => {
+  let tracker: LearningTracker;
   let mockContext: vscode.ExtensionContext;
 
   setup(() => {
     mockContext = createMockContext();
-    tracker = new CommandTracker(mockContext);
+    tracker = new LearningTracker(mockContext);
   });
 
   suite('Initial State', () => {
@@ -71,13 +70,17 @@ suite('CommandTracker', () => {
       assert.strictEqual(show, true);
     });
 
+    test('isMastered returns false for unknown shortcut', () => {
+      const mastered = tracker.isMastered('unknown-shortcut');
+      assert.strictEqual(mastered, false);
+    });
+
     test('getStats returns empty state', () => {
       const stats = tracker.getStats();
       assert.strictEqual(stats.total, 0);
+      assert.strictEqual(stats.mastered, 0);
       assert.strictEqual(stats.byLevel.new, 0);
       assert.strictEqual(stats.byLevel.mastered, 0);
-      assert.strictEqual(stats.currentStreak, 0);
-      assert.strictEqual(stats.longestStreak, 0);
       assert.strictEqual(stats.recentlyUsed.length, 0);
     });
   });
@@ -104,13 +107,15 @@ suite('CommandTracker', () => {
       assert.strictEqual(record.count, 3);
     });
 
-    test('recordUsage tracks intervals', () => {
+    test('recordUsage updates lastUsed timestamp', () => {
+      const before = Date.now();
       tracker.recordUsage('test-shortcut');
-      tracker.recordUsage('test-shortcut');
+      const after = Date.now();
 
       const record = tracker.getRecord('test-shortcut');
       assert.ok(record);
-      assert.strictEqual(record.intervals.length, 1);
+      assert.ok(record.lastUsed >= before);
+      assert.ok(record.lastUsed <= after);
     });
 
     test('multiple shortcuts tracked independently', () => {
@@ -129,35 +134,41 @@ suite('CommandTracker', () => {
   });
 
   suite('Level Progression', () => {
-    test('level advances to learning after 3 uses', () => {
+    test('level stays new until 3 uses', () => {
+      tracker.recordUsage('test-shortcut');
+      tracker.recordUsage('test-shortcut');
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'new');
+    });
+
+    test('level advances to learning at 3 uses', () => {
       for (let i = 0; i < 3; i++) {
         tracker.recordUsage('test-shortcut');
       }
-
-      const level = tracker.getLevel('test-shortcut');
-      assert.strictEqual(level, 'learning');
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'learning');
     });
 
-    test('level advances to familiar after 7 uses', () => {
+    test('level advances to familiar at 7 uses', () => {
       for (let i = 0; i < 7; i++) {
         tracker.recordUsage('test-shortcut');
       }
-
-      const level = tracker.getLevel('test-shortcut');
-      assert.strictEqual(level, 'familiar');
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'familiar');
     });
 
-    test('level advances to known after 15 uses', () => {
+    test('level advances to known at 15 uses', () => {
       for (let i = 0; i < 15; i++) {
         tracker.recordUsage('test-shortcut');
       }
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'known');
+    });
 
-      const level = tracker.getLevel('test-shortcut');
-      assert.strictEqual(level, 'known');
+    test('level advances to mastered at 25 uses', () => {
+      for (let i = 0; i < 25; i++) {
+        tracker.recordUsage('test-shortcut');
+      }
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'mastered');
     });
 
     test('stats reflect level distribution', () => {
-      // Create shortcuts at different levels
       for (let i = 0; i < 3; i++) tracker.recordUsage('shortcut-learning');
       for (let i = 0; i < 7; i++) tracker.recordUsage('shortcut-familiar');
 
@@ -165,6 +176,18 @@ suite('CommandTracker', () => {
       assert.strictEqual(stats.total, 2);
       assert.strictEqual(stats.byLevel.learning, 1);
       assert.strictEqual(stats.byLevel.familiar, 1);
+    });
+
+    test('isMastered returns true only for mastered', () => {
+      for (let i = 0; i < 25; i++) {
+        tracker.recordUsage('master-this');
+      }
+      assert.strictEqual(tracker.isMastered('master-this'), true);
+
+      for (let i = 0; i < 15; i++) {
+        tracker.recordUsage('not-mastered');
+      }
+      assert.strictEqual(tracker.isMastered('not-mastered'), false);
     });
   });
 
@@ -194,7 +217,6 @@ suite('CommandTracker', () => {
 
   suite('Demote', () => {
     test('demote lowers level by one', () => {
-      // Get to 'learning' level
       for (let i = 0; i < 3; i++) {
         tracker.recordUsage('test-shortcut');
       }
@@ -215,33 +237,36 @@ suite('CommandTracker', () => {
     });
 
     test('demote does nothing for unknown shortcut', () => {
-      // Should not throw
-      tracker.demote('unknown');
+      assert.doesNotThrow(() => {
+        tracker.demote('unknown');
+      });
       assert.strictEqual(tracker.getRecord('unknown'), undefined);
     });
-  });
 
-  suite('Review Due', () => {
-    test('getDueForReview returns empty initially', () => {
-      const due = tracker.getDueForReview();
-      assert.strictEqual(due.length, 0);
+    test('demote from known goes to familiar', () => {
+      for (let i = 0; i < 15; i++) {
+        tracker.recordUsage('demote-test');
+      }
+      assert.strictEqual(tracker.getLevel('demote-test'), 'known');
+
+      tracker.demote('demote-test');
+      assert.strictEqual(tracker.getLevel('demote-test'), 'familiar');
+
+      tracker.demote('demote-test');
+      assert.strictEqual(tracker.getLevel('demote-test'), 'learning');
+
+      tracker.demote('demote-test');
+      assert.strictEqual(tracker.getLevel('demote-test'), 'new');
     });
 
-    test('new shortcuts have no nextReviewDue', () => {
-      tracker.recordUsage('test-shortcut');
-      const record = tracker.getRecord('test-shortcut');
-      assert.ok(record);
-      // First usage doesn't set nextReviewDue
-      assert.strictEqual(record.nextReviewDue, undefined);
-    });
+    test('demote from mastered goes to known', () => {
+      for (let i = 0; i < 25; i++) {
+        tracker.recordUsage('demote-master');
+      }
+      assert.strictEqual(tracker.getLevel('demote-master'), 'mastered');
 
-    test('subsequent usage sets nextReviewDue', () => {
-      tracker.recordUsage('test-shortcut');
-      tracker.recordUsage('test-shortcut');
-
-      const record = tracker.getRecord('test-shortcut');
-      assert.ok(record);
-      assert.ok(record.nextReviewDue, 'Should have nextReviewDue after 2nd use');
+      tracker.demote('demote-master');
+      assert.strictEqual(tracker.getLevel('demote-master'), 'known');
     });
   });
 
@@ -259,28 +284,25 @@ suite('CommandTracker', () => {
       assert.strictEqual(tracker.shouldShow('test-shortcut'), true);
     });
 
-    test('returns true for familiar shortcuts', () => {
-      for (let i = 0; i < 7; i++) {
+    test('returns false for mastered shortcuts (with rotateGraduated enabled)', () => {
+      for (let i = 0; i < 25; i++) {
         tracker.recordUsage('test-shortcut');
       }
-      assert.strictEqual(tracker.getLevel('test-shortcut'), 'familiar');
-      assert.strictEqual(tracker.shouldShow('test-shortcut'), true);
+      assert.strictEqual(tracker.getLevel('test-shortcut'), 'mastered');
+      // Default config has rotateGraduated: true
+      assert.strictEqual(tracker.shouldShow('test-shortcut'), false);
     });
   });
 
   suite('Stats', () => {
     test('recentlyUsed sorted by lastUsed timestamp', () => {
-      // Record usage - all will have similar timestamps
       tracker.recordUsage('shortcut-a');
       tracker.recordUsage('shortcut-b');
       tracker.recordUsage('shortcut-c');
-
-      // Record additional usage to make 'shortcut-a' most recent
-      tracker.recordUsage('shortcut-a');
+      tracker.recordUsage('shortcut-a'); // Make 'a' most recent
 
       const stats = tracker.getStats();
       assert.strictEqual(stats.recentlyUsed.length, 3);
-      // 'shortcut-a' should be first since it was used most recently
       assert.strictEqual(stats.recentlyUsed[0].id, 'shortcut-a');
     });
 
@@ -292,6 +314,22 @@ suite('CommandTracker', () => {
       const stats = tracker.getStats();
       assert.strictEqual(stats.recentlyUsed.length, 10);
     });
+
+    test('mastered count is accurate', () => {
+      for (let i = 0; i < 25; i++) {
+        tracker.recordUsage('mastered-1');
+      }
+      for (let i = 0; i < 25; i++) {
+        tracker.recordUsage('mastered-2');
+      }
+      for (let i = 0; i < 10; i++) {
+        tracker.recordUsage('not-mastered');
+      }
+
+      const stats = tracker.getStats();
+      assert.strictEqual(stats.mastered, 2);
+      assert.strictEqual(stats.total, 3);
+    });
   });
 
   suite('Persistence', () => {
@@ -301,8 +339,7 @@ suite('CommandTracker', () => {
         tracker.recordUsage('persistent-shortcut');
       }
 
-      // Create new tracker with same context
-      const newTracker = new CommandTracker(mockContext);
+      const newTracker = new LearningTracker(mockContext);
 
       const record = newTracker.getRecord('persistent-shortcut');
       assert.ok(record, 'Record should persist');
@@ -311,46 +348,7 @@ suite('CommandTracker', () => {
   });
 
   suite('Edge Cases', () => {
-    test('intervals array is capped at 20', () => {
-      // Record 25 usages
-      for (let i = 0; i < 25; i++) {
-        tracker.recordUsage('interval-test');
-      }
-
-      const record = tracker.getRecord('interval-test');
-      assert.ok(record);
-      // First usage doesn't add an interval, so 24 intervals max, capped at 20
-      assert.ok(record.intervals.length <= 20, 'Intervals should be capped at 20');
-    });
-
-    test('streak resets if day is skipped', () => {
-      tracker.recordUsage('streak-test');
-      const record = tracker.getRecord('streak-test');
-      assert.ok(record);
-
-      // Initial streak is 1
-      assert.strictEqual(record.streak, 1);
-
-      // Note: Testing actual day changes would require mocking Date
-      // We verify the streak field exists and has initial value
-    });
-
-    test('mastered level requires high count AND streak', () => {
-      // Just high count without streak shouldn't reach mastered
-      for (let i = 0; i < 30; i++) {
-        tracker.recordUsage('high-count');
-      }
-
-      const level = tracker.getLevel('high-count');
-      // Should be 'known' not 'mastered' (mastered requires streak >= 5)
-      // Actually depends on implementation - count 30 + 0 streak bonus = 30
-      // LEVEL_THRESHOLDS.mastered = 25, so might be mastered
-      // Let's just verify it reaches a high level
-      assert.ok(['known', 'mastered'].includes(level), 'High usage should reach known or mastered');
-    });
-
     test('empty shortcut ID is handled', () => {
-      // Edge case: empty string ID
       tracker.recordUsage('');
       const record = tracker.getRecord('');
       assert.ok(record, 'Should handle empty ID');
@@ -367,7 +365,6 @@ suite('CommandTracker', () => {
     });
 
     test('rapid consecutive usages update correctly', () => {
-      // Simulate rapid fire usage
       for (let i = 0; i < 10; i++) {
         tracker.recordUsage('rapid-fire');
       }
@@ -375,21 +372,6 @@ suite('CommandTracker', () => {
       const record = tracker.getRecord('rapid-fire');
       assert.ok(record);
       assert.strictEqual(record.count, 10);
-      assert.strictEqual(record.intervals.length, 9); // n-1 intervals for n usages
-    });
-
-    test('demote from known goes to familiar', () => {
-      // Get to known level
-      for (let i = 0; i < 15; i++) {
-        tracker.recordUsage('demote-test');
-      }
-      assert.strictEqual(tracker.getLevel('demote-test'), 'known');
-
-      tracker.demote('demote-test');
-      assert.strictEqual(tracker.getLevel('demote-test'), 'familiar');
-
-      tracker.demote('demote-test');
-      assert.strictEqual(tracker.getLevel('demote-test'), 'learning');
     });
 
     test('multiple resets have no side effects', () => {
@@ -408,27 +390,22 @@ suite('CommandTracker', () => {
       });
     });
 
-    test('getDueForReview handles edge case of no nextReviewDue', () => {
-      tracker.recordUsage('no-review');
-      // First usage doesn't set nextReviewDue
-
-      const due = tracker.getDueForReview();
-      // Should not include this shortcut
-      const found = due.find(r => r.id === 'no-review');
-      assert.strictEqual(found, undefined, 'Shortcut without nextReviewDue should not be due');
+    test('streak starts at 1 on first use', () => {
+      tracker.recordUsage('streak-test');
+      const record = tracker.getRecord('streak-test');
+      assert.ok(record);
+      assert.strictEqual(record.streak, 1);
     });
 
-    test('stats dueForReview count is accurate', () => {
-      // Create shortcuts at different states
-      tracker.recordUsage('stat-test-1');
-      tracker.recordUsage('stat-test-1'); // This sets nextReviewDue
-      tracker.recordUsage('stat-test-2');
-      tracker.recordUsage('stat-test-2');
+    test('same-day usage does not increment streak', () => {
+      tracker.recordUsage('streak-test');
+      tracker.recordUsage('streak-test');
+      tracker.recordUsage('streak-test');
 
-      const stats = tracker.getStats();
-      // dueForReview depends on whether nextReviewDue is in the past
-      // Since we just created them, they shouldn't be due yet
-      assert.ok(typeof stats.dueForReview === 'number');
+      const record = tracker.getRecord('streak-test');
+      assert.ok(record);
+      // All same day, streak should still be 1
+      assert.strictEqual(record.streak, 1);
     });
   });
 });
