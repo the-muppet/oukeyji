@@ -81,18 +81,11 @@ export class CommandListener {
         this.lastKeyTime = Date.now();
       })
     );
-
-    // Unfortunately, VS Code doesn't have a direct onDidExecuteCommand API
-    // We need to use extension API polling or wrap specific commands
-    // For now, we'll hook into the command execution via a different approach
-    
-    // Method 1: Override specific high-value commands
     this.wrapHighValueCommands();
   }
 
   /**
    * Wraps frequently-used commands to track their execution.
-   * Call this during extension activation.
    */
   private wrapHighValueCommands(): void {
     // List of commands worth tracking for learning
@@ -114,15 +107,6 @@ export class CommandListener {
       'editor.action.commentLine',
       'editor.action.blockComment',
     ];
-
-    // Note: Direct command interception isn't possible in VS Code extension API
-    // Alternative approaches:
-    // 1. Register wrapper commands and suggest users rebind
-    // 2. Use telemetry events if available
-    // 3. Monitor for specific state changes that indicate command usage
-    
-    // For now, we expose a manual tracking method that can be called
-    // from the extension's command palette handler
   }
 
   /**
