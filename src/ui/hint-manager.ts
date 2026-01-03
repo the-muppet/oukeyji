@@ -166,50 +166,88 @@ export class HintManager {
     return this.config.preferredMode;
   }
 
-  /** Renders vertical hint decorations below the cursor line. */
+  /** Renders vertical hint decorations below the cursor line.
+  *private renderVertical(editor: vscode.TextEditor, suggestions: ShortcutDefinition[]): void {
+  *  const position = editor.selection.active;
+  *  const document = editor.document;
+  *  const hintsToShow = Math.min(suggestions.length, this.config.maxHints);
+  *  
+  *  // Format lines with aligned keys
+  *  const formatted = this.formatAligned(suggestions.slice(0, hintsToShow));
+  *  const maxWidth = Math.max(...formatted.map(f => f.length));
+*
+  *  for (let i = 0; i < formatted.length; i++) {
+  *    const targetLineNum = position.line + i;
+  *    if (targetLineNum >= document.lineCount) break;
+*
+  *    const targetLine = document.lineAt(targetLineNum);
+  *    const text = formatted[i].padEnd(maxWidth);
+  *    
+  *    // Determine border style based on position in the block
+  *    const borderStyle = this.getVerticalBorderStyle(i, formatted.length);
+  *    
+  *    const decorationType = vscode.window.createTextEditorDecorationType({
+  *      after: {
+  *        contentText: text,
+  *        margin: i === 0 ? '0 0 0 2.5em' : '0 0 0 2.5em',
+  *        color: `rgba(180, 180, 180, ${this.config.theme.textOpacity})`,
+  *        fontStyle: 'normal',
+  *        fontWeight: 'normal',
+  *        textDecoration: `none;
+  *          font-size: ${this.config.theme.fontSize}px;
+  *          font-family: var(--vscode-editor-font-family);
+  *          background: ${this.config.theme.backgroundColor};
+  *          padding: ${this.getVerticalPadding(i, formatted.length)};
+  *          ${borderStyle}
+  *          white-space: pre;
+  *        `
+  *      }
+  *    });
+*
+  *    this.verticalDecorations.set(i, decorationType);
+*
+  *    editor.setDecorations(decorationType, [{
+  *      range: new vscode.Range(targetLine.range.end, targetLine.range.end)
+  *    }]);
+  *  }
+  *}
+  */
+ 
+  /** Renders vertical hint decorations as a single combined block. */
   private renderVertical(editor: vscode.TextEditor, suggestions: ShortcutDefinition[]): void {
     const position = editor.selection.active;
-    const document = editor.document;
+    const line = editor.document.lineAt(position.line);
     const hintsToShow = Math.min(suggestions.length, this.config.maxHints);
-    
-    // Format lines with aligned keys
+
     const formatted = this.formatAligned(suggestions.slice(0, hintsToShow));
-    const maxWidth = Math.max(...formatted.map(f => f.length));
+    const text = formatted.join('  │  ');  // Single line with separator
 
-    for (let i = 0; i < formatted.length; i++) {
-      const targetLineNum = position.line + i;
-      if (targetLineNum >= document.lineCount) break;
+    const { borderOpacity, borderColor, borderRadius, backgroundColor, fontSize, padding, textOpacity } = this.config.theme;
+    const color = borderColor.replace('VAR_OPACITY', borderOpacity.toString());
 
-      const targetLine = document.lineAt(targetLineNum);
-      const text = formatted[i].padEnd(maxWidth);
-      
-      // Determine border style based on position in the block
-      const borderStyle = this.getVerticalBorderStyle(i, formatted.length);
-      
-      const decorationType = vscode.window.createTextEditorDecorationType({
-        after: {
-          contentText: text,
-          margin: i === 0 ? '0 0 0 2.5em' : '0 0 0 2.5em',
-          color: `rgba(180, 180, 180, ${this.config.theme.textOpacity})`,
-          fontStyle: 'normal',
-          fontWeight: 'normal',
-          textDecoration: `none;
-            font-size: ${this.config.theme.fontSize}px;
-            font-family: var(--vscode-editor-font-family);
-            background: ${this.config.theme.backgroundColor};
-            padding: ${this.getVerticalPadding(i, formatted.length)};
-            ${borderStyle}
-            white-space: pre;
-          `
-        }
-      });
+    const decorationType = vscode.window.createTextEditorDecorationType({
+      after: {
+        contentText: text,
+        margin: '0 0 0 2.5em',
+        color: `rgba(180, 180, 180, ${textOpacity})`,
+        fontStyle: 'normal',
+        fontWeight: 'normal',
+        textDecoration: `none;
+          font-size: ${fontSize}px;
+          font-family: var(--vscode-editor-font-family);
+          background: ${backgroundColor};
+          padding: ${padding};
+          border: 1px solid ${color};
+          border-radius: ${borderRadius};
+          white-space: pre;
+        `
+      }
+    });
 
-      this.verticalDecorations.set(i, decorationType);
-
-      editor.setDecorations(decorationType, [{
-        range: new vscode.Range(targetLine.range.end, targetLine.range.end)
-      }]);
-    }
+    this.verticalDecorations.set(0, decorationType);
+    editor.setDecorations(decorationType, [{
+      range: new vscode.Range(line.range.end, line.range.end)
+    }]);
   }
 
   /** Calculates border style for vertical hint decorations. */
