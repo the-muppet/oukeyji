@@ -1,0 +1,273 @@
+{
+  "name": "oukeyji-board",
+  "displayName": "Oukeyji Board",
+  "description": "Contextual keyboard shortcut suggestions - like a ouija board for your keyboard",
+  "version": "0.1.0",
+  "publisher": "the-muppet",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Education"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Oukeyji Board",
+      "properties": {
+        "oukeyji.hintMode": {
+          "type": "string",
+          "default": "tooltip",
+          "enum": ["ghost", "tooltip", "none"],
+          "enumDescriptions": [
+            "Inline ghost text at end of line",
+            "Faded tooltip box near cursor (auto-fades)",
+            "No inline hints, status bar only"
+          ],
+          "description": "How to display shortcut hints in the editor"
+        },
+        "oukeyji.statusBarMode": {
+          "type": "string",
+          "default": "compact",
+          "enum": ["compact", "expanded"],
+          "enumDescriptions": [
+            "Show only top shortcut key",
+            "Show multiple shortcuts with descriptions"
+          ],
+          "description": "Status bar display mode"
+        },
+        "oukeyji.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show suggestions in status bar"
+        },
+        "oukeyji.maxSuggestions": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 5,
+          "description": "Maximum number of shortcut suggestions to show"
+        },
+        "oukeyji.graduateAfterUses": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "Number of uses before a shortcut graduates (stops showing)"
+        },
+        "oukeyji.rotateGraduated": {
+          "type": "boolean",
+          "default": true,
+          "description": "Rotate in new shortcuts when others graduate"
+        },
+        "oukeyji.enabledContexts": {
+          "type": "array",
+          "default": ["symbol", "selection", "diagnostic", "search", "multicursor"],
+          "items": {
+            "type": "string",
+            "enum": ["symbol", "selection", "diagnostic", "search", "multicursor", "paste", "diff"]
+          },
+          "description": "Which context types to detect and suggest shortcuts for"
+        },
+        "oukeyji.includeExtensions": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Extension IDs to include shortcuts from (e.g., 'alefragnani.Bookmarks', 'eamodio.gitlens'). Empty means all extensions with keybindings."
+        },
+        "oukeyji.customShortcuts": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique identifier for this shortcut"
+              },
+              "keys": {
+                "type": "string",
+                "description": "Key combination (e.g., 'Ctrl+Shift+X')"
+              },
+              "description": {
+                "type": "string",
+                "description": "Description shown in UI"
+              },
+              "command": {
+                "type": "string",
+                "description": "VS Code command to execute"
+              },
+              "contexts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["symbol", "symbol-function", "symbol-class", "symbol-definition", "symbol-reference", "selection", "selection-word", "diagnostic", "multicursor", "paste", "diff", "none"]
+                },
+                "description": "Contexts where this shortcut is suggested"
+              },
+              "priority": {
+                "type": "number",
+                "description": "Priority (higher = more likely to show)"
+              },
+              "category": {
+                "type": "string",
+                "enum": ["navigation", "selection", "refactor", "diagnostic", "search", "editing"],
+                "description": "Category for diversity ranking"
+              }
+            },
+            "required": ["id", "keys", "description", "command", "contexts", "priority"]
+          },
+          "description": "Custom shortcut definitions to add"
+        },
+        "oukeyji.priorityOverrides": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Override priorities for built-in shortcuts (e.g., {\"goto-definition\": 150, \"find-references\": -50})"
+        },
+        "oukeyji.disabledShortcuts": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Shortcut IDs to disable (e.g., ['fold-all', 'unfold-all'])"
+        },
+        "oukeyji.showConflicts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show conflict indicators on shortcuts with multiple bindings"
+        },
+        "oukeyji.missedOpportunityNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show hints when using command palette for commands with keybindings"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "oukeyji.toggle",
+        "title": "Oukeyji: Toggle Suggestions"
+      },
+      {
+        "command": "oukeyji.expandSuggestions",
+        "title": "Oukeyji: Show All Suggestions"
+      },
+      {
+        "command": "oukeyji.cycleStatusBar",
+        "title": "Oukeyji: Cycle Status Bar Mode (compact/expanded)"
+      },
+      {
+        "command": "oukeyji.cycleHintMode",
+        "title": "Oukeyji: Cycle Hint Mode (ghost/tooltip/none)"
+      },
+      {
+        "command": "oukeyji.resetProgress",
+        "title": "Oukeyji: Reset Learning Progress"
+      },
+      {
+        "command": "oukeyji.showDashboard",
+        "title": "Oukeyji: Show Learning Dashboard"
+      },
+      {
+        "command": "oukeyji.addAnnotation",
+        "title": "Oukeyji: Add Shortcut Annotation"
+      },
+      {
+        "command": "oukeyji.openAnnotations",
+        "title": "Oukeyji: Open Annotations File"
+      },
+      {
+        "command": "oukeyji.showConflicts",
+        "title": "Oukeyji: Check Keybinding Conflicts"
+      },
+      {
+        "command": "oukeyji.toggleMissedNotifications",
+        "title": "Oukeyji: Toggle Missed Opportunity Hints"
+      },
+      {
+        "command": "oukeyji.selectTier",
+        "title": "Oukeyji: Select Display Tier"
+      },
+      {
+        "command": "oukeyji.cycleTier",
+        "title": "Oukeyji: Cycle Display Tier"
+      },
+      {
+        "command": "oukeyji.configureComponents",
+        "title": "Oukeyji: Configure Display Components"
+      },
+      {
+        "command": "oukeyji.toggleCodeLens",
+        "title": "Oukeyji: Toggle CodeLens Hints"
+      },
+      {
+        "command": "oukeyji.tierOff",
+        "title": "Oukeyji: Tier - Off"
+      },
+      {
+        "command": "oukeyji.tierMinimal",
+        "title": "Oukeyji: Tier - Minimal"
+      },
+      {
+        "command": "oukeyji.tierSubtle",
+        "title": "Oukeyji: Tier - Subtle (Default)"
+      },
+      {
+        "command": "oukeyji.tierStandard",
+        "title": "Oukeyji: Tier - Standard"
+      },
+      {
+        "command": "oukeyji.tierLearning",
+        "title": "Oukeyji: Tier - Learning Mode"
+      },
+      {
+        "command": "oukeyji.tierIntensive",
+        "title": "Oukeyji: Tier - Intensive Practice"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "oukeyji.expandSuggestions",
+        "key": "ctrl+shift+k",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "oukeyji.cycleHintMode",
+        "key": "ctrl+shift+alt+k",
+        "when": "editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "bun run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts",
+    "pretest": "bun run compile",
+    "test": "node ./out/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "@vscode/test-electron": "^2.3.8",
+    "eslint": "^8.54.0",
+    "glob": "^10.3.10",
+    "mocha": "^10.2.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "@types/jest": "^30.0.0"
+  }
+}
