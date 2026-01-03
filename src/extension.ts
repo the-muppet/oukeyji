@@ -97,14 +97,14 @@ export function activate(context: vscode.ExtensionContext) {
     conflictDetector
   );
 
-  // === TIER COMMANDS ===
-
+  // Select tier via QuickPick
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.selectTier', async () => {
       await tierManager.selectTier();
     })
   );
 
+  // Cycle through tiers
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.cycleTier', () => {
       const newTier = tierManager.cycleTier();
@@ -112,12 +112,14 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  // Configure which components to show
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.configureComponents', async () => {
       await tierManager.configureComponents();
     })
   );
 
+  // Toggle CodeLens on/off
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.toggleCodeLens', () => {
       const enabled = tierManager.toggleCodeLens();
@@ -139,8 +141,6 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('oukeyji.tierLearning', () => tierManager.setTier('learning')),
     vscode.commands.registerCommand('oukeyji.tierIntensive', () => tierManager.setTier('intensive'))
   );
-
-  // === MAIN COMMANDS ===
 
   // Toggle all suggestions on/off
   context.subscriptions.push(
@@ -211,8 +211,7 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // === CONFLICT DETECTION ===
-
+  // Show conflicts for a given keybinding
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.showConflicts', async () => {
       const key = await vscode.window.showInputBox({
@@ -235,6 +234,7 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  // Toggle missed opportunity hints
   context.subscriptions.push(
     vscode.commands.registerCommand('oukeyji.toggleMissedNotifications', () => {
       nextTimeTry.toggle();
@@ -243,14 +243,14 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // === EVENT LISTENERS ===
-
+  // Update suggestions on cursor move
   context.subscriptions.push(
     vscode.window.onDidChangeTextEditorSelection(e => {
       scheduleUpdate(e.textEditor);
     })
   );
 
+  // Update suggestions on active editor change
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(editor => {
       if (editor) {
@@ -293,8 +293,7 @@ export function activate(context: vscode.ExtensionContext) {
     scheduleUpdate(vscode.window.activeTextEditor);
   }
 
-  // === DISPOSAL ===
-
+  // cleanup on extension deactivation
   context.subscriptions.push({
     dispose: () => {
       hintManager.dispose();
@@ -410,9 +409,7 @@ async function updateSuggestions(editor: vscode.TextEditor): Promise<void> {
       }
     }
 
-    // === UPDATE UI COMPONENTS ===
-
-    // Unified hint manager handles inline hints + status bar
+    // hint manager handles inline hints + status bar
     hintManager.update(editor, suggestions);
 
     // Hover panel (always updated - it's on-demand)
@@ -430,7 +427,7 @@ async function updateSuggestions(editor: vscode.TextEditor): Promise<void> {
   }
 }
 
-/** Loads extension keybindings asynchronously on startup. */
+/** Loads extension keybindings on startup. */
 async function loadExtensionShortcuts(): Promise<void> {
   if (extensionShortcutsLoaded) return;
 
@@ -468,6 +465,7 @@ async function loadExtensionShortcuts(): Promise<void> {
   }
 }
 
+/** Cleans up resources on extension deactivation. */
 export function deactivate() {
   if (updateDebounce) {
     clearTimeout(updateDebounce);
