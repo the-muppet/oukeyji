@@ -1,0 +1,5 @@
+{
+  "project": "./tsconfig.json",
+  "ignore": ["**/index.ts", "src/tests/**"],
+  "entry": ["src/**/*.ts"]
+}
