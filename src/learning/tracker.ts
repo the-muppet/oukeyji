@@ -1,36 +1,32 @@
 /**
  * Learning tracker for Oukeyji Board.
- * Tracks shortcut usage and graduates mastered shortcuts.
+ * Uses SM-2 spaced repetition to track shortcut mastery.
  */
 import * as vscode from 'vscode';
+import {
+  SpacedRepetitionRecord,
+  createRecord,
+  sm2,
+  inferQuality,
+  intervalToLevel,
+  isDue,
+  isMastered as checkMastered,
+  Quality
+} from './sm2';
 
 export type LearningLevel = 'new' | 'learning' | 'familiar' | 'known' | 'mastered';
 
-interface ShortcutUsage {
-  id: string;
-  count: number;
-  lastUsed: number;
-  level: LearningLevel;
-  streak: number;          // Consecutive days used
-  lastStreakDate?: string; // YYYY-MM-DD of last use for streak tracking
-}
-
-// Level thresholds
-const LEVEL_THRESHOLDS: Record<LearningLevel, number> = {
-  new: 0,
-  learning: 3,
-  familiar: 7,
-  known: 15,
-  mastered: 25
-};
+// Re-export for consumers
+export { SpacedRepetitionRecord };
 
 /**
  * Tracks shortcut usage across sessions using VS Code's global state.
- * Shortcuts progress through levels: new → learning → familiar → known → mastered.
+ * Shortcuts progress through levels based on SM-2 intervals.
  */
 export class LearningTracker {
-  private static readonly STORAGE_KEY = 'oukeyji.shortcutUsage';
-  private usage: Map<string, ShortcutUsage> = new Map();
+  private static readonly STORAGE_KEY = 'oukeyji.shortcutUsage.v2';
+  private static readonly V1_KEY = 'oukeyji.shortcutUsage';
+  private records: Map<string, SpacedRepetitionRecord> = new Map();
   private readonly context: vscode.ExtensionContext;
 
   constructor(context: vscode.ExtensionContext) {
@@ -38,106 +34,81 @@ export class LearningTracker {
     this.load();
   }
 
+  // ===========================================================================
+  // Persistence
+  // ===========================================================================
+
   private load(): void {
-    const stored = this.context.globalState.get<Record<string, ShortcutUsage>>(
+    const stored = this.context.globalState.get<Record<string, SpacedRepetitionRecord>>(
       LearningTracker.STORAGE_KEY,
       {}
     );
-    this.usage = new Map(Object.entries(stored));
-    
-    // Migrate old format (graduated → level)
-    for (const [id, usage] of this.usage) {
-      if (!usage.level) {
-        const oldUsage = usage as any;
-        usage.level = oldUsage.graduated ? 'mastered' : this.calculateLevel(usage.count);
-        usage.streak = usage.streak ?? 0;
-      }
-    }
+    this.records = new Map(Object.entries(stored));
   }
 
   private save(): void {
-    const obj: Record<string, ShortcutUsage> = {};
-    this.usage.forEach((v, k) => {
+    const obj: Record<string, SpacedRepetitionRecord> = {};
+    this.records.forEach((v, k) => {
       obj[k] = v;
     });
     this.context.globalState.update(LearningTracker.STORAGE_KEY, obj);
   }
 
-  private calculateLevel(count: number): LearningLevel {
-    if (count >= LEVEL_THRESHOLDS.mastered) return 'mastered';
-    if (count >= LEVEL_THRESHOLDS.known) return 'known';
-    if (count >= LEVEL_THRESHOLDS.familiar) return 'familiar';
-    if (count >= LEVEL_THRESHOLDS.learning) return 'learning';
-    return 'new';
-  }
+  // ===========================================================================
+  // Core API
+  // ===========================================================================
 
-  private getToday(): string {
-    return new Date().toISOString().split('T')[0];
-  }
+  /**
+   * Records a shortcut usage with quality inference.
+   */
+  recordUsage(
+    shortcutId: string,
+    source: 'keybinding' | 'palette' | 'codelens' | 'hint' = 'keybinding',
+    hintWasVisible: boolean = false
+  ): void {
+    const record = this.getOrCreate(shortcutId);
+    const timeSinceLastUse = record.lastUsed > 0 ? Date.now() - record.lastUsed : 0;
 
-  /** Records a shortcut usage. */
-  recordUsage(shortcutId: string): void {
-    const today = this.getToday();
-    const existing = this.usage.get(shortcutId) || {
-      id: shortcutId,
-      count: 0,
-      lastUsed: 0,
-      level: 'new' as LearningLevel,
-      streak: 0
-    };
+    const quality = inferQuality(source, hintWasVisible, timeSinceLastUse);
+    const updated = sm2(record, quality);
 
-    existing.count++;
-    existing.lastUsed = Date.now();
+    updated.lastUsed = Date.now();
+    updated.totalUses++;
 
-    // Update streak
-    if (existing.lastStreakDate === today) {
-      // Already used today, no streak change
-    } else {
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      const yesterdayStr = yesterday.toISOString().split('T')[0];
-      
-      if (existing.lastStreakDate === yesterdayStr) {
-        existing.streak++;
-      } else {
-        existing.streak = 1;
-      }
-      existing.lastStreakDate = today;
-    }
-
-    // Update level
-    const newLevel = this.calculateLevel(existing.count);
-    if (newLevel !== existing.level && this.levelIndex(newLevel) > this.levelIndex(existing.level)) {
-      existing.level = newLevel;
-      if (newLevel === 'mastered') {
-        vscode.window.showInformationMessage(
-          `Congrats! You've mastered [${shortcutId}]. It will now appear less often.`
-        );
-      }
-    }
-
-    this.usage.set(shortcutId, existing);
+    this.records.set(shortcutId, updated);
     this.save();
   }
 
-  private levelIndex(level: LearningLevel): number {
-    const order: LearningLevel[] = ['new', 'learning', 'familiar', 'known', 'mastered'];
-    return order.indexOf(level);
+  private getOrCreate(shortcutId: string): SpacedRepetitionRecord {
+    let record = this.records.get(shortcutId);
+    if (!record) {
+      record = createRecord(shortcutId);
+      this.records.set(shortcutId, record);
+    }
+    return record;
+  }
+
+  // ===========================================================================
+  // Queries
+  // ===========================================================================
+
+  /** Gets the full record for a shortcut. */
+  getRecord(shortcutId: string): SpacedRepetitionRecord | undefined {
+    return this.records.get(shortcutId);
   }
 
   /** Gets the learning level for a shortcut. */
   getLevel(shortcutId: string): LearningLevel {
-    return this.usage.get(shortcutId)?.level ?? 'new';
-  }
-
-  /** Gets the full record for a shortcut. */
-  getRecord(shortcutId: string): ShortcutUsage | undefined {
-    return this.usage.get(shortcutId);
+    const record = this.records.get(shortcutId);
+    if (!record) return 'new';
+    return intervalToLevel(record);
   }
 
   /** Returns true if shortcut is mastered. */
   isMastered(shortcutId: string): boolean {
-    return this.getLevel(shortcutId) === 'mastered';
+    const record = this.records.get(shortcutId);
+    if (!record) return false;
+    return checkMastered(record);
   }
 
   /** Returns true if the shortcut should be shown in suggestions. */
@@ -145,48 +116,62 @@ export class LearningTracker {
     const config = vscode.workspace.getConfiguration('oukeyji');
     const rotateGraduated = config.get('rotateGraduated', true);
 
-    if (!rotateGraduated) {
-      return true;
-    }
+    if (!rotateGraduated) return true;
 
-    return !this.isMastered(shortcutId);
+    const record = this.records.get(shortcutId);
+    if (!record) return true;
+    if (isDue(record)) return true;
+    if (checkMastered(record)) return false;
+
+    return true;
   }
 
-  /** Demotes a shortcut by one level. */
-  demote(shortcutId: string): void {
-    const usage = this.usage.get(shortcutId);
-    if (!usage) return;
+  /** Gets shortcuts due for review. */
+  getDueForReview(): SpacedRepetitionRecord[] {
+    const now = Date.now();
+    return Array.from(this.records.values())
+      .filter(r => r.nextReviewDue <= now && r.totalUses > 0)
+      .sort((a, b) => a.nextReviewDue - b.nextReviewDue);
+  }
 
-    const levels: LearningLevel[] = ['new', 'learning', 'familiar', 'known', 'mastered'];
-    const currentIndex = levels.indexOf(usage.level);
-    
-    if (currentIndex > 0) {
-      usage.level = levels[currentIndex - 1];
-      // Adjust count to match new level
-      usage.count = Math.max(0, LEVEL_THRESHOLDS[usage.level]);
-      this.save();
-    }
+  // ===========================================================================
+  // Mutations
+  // ===========================================================================
+
+  /** Demotes a shortcut (user forgot it). */
+  demote(shortcutId: string): void {
+    const record = this.records.get(shortcutId);
+    if (!record) return;
+
+    const updated = sm2(record, Quality.COMPLETE_BLACKOUT);
+    this.records.set(shortcutId, updated);
+    this.save();
   }
 
   /** Resets a single shortcut's progress. */
   resetShortcut(shortcutId: string): void {
-    this.usage.delete(shortcutId);
+    this.records.delete(shortcutId);
     this.save();
   }
 
   /** Resets all learning progress. */
   reset(): void {
-    this.usage.clear();
+    this.records.clear();
     this.save();
   }
+
+  // ===========================================================================
+  // Statistics
+  // ===========================================================================
 
   /** Gets statistics for the dashboard. */
   getStats(): {
     total: number;
     mastered: number;
+    dueForReview: number;
     recentlyUsed: Array<{
       id: string;
-      level: string;
+      level: LearningLevel;
       count: number;
       streak: number;
       lastUsed: number;
@@ -194,38 +179,50 @@ export class LearningTracker {
     byLevel: Record<LearningLevel, number>;
   } {
     const byLevel: Record<LearningLevel, number> = {
-      new: 0,
-      learning: 0,
-      familiar: 0,
-      known: 0,
-      mastered: 0
+      new: 0, learning: 0, familiar: 0, known: 0, mastered: 0
     };
 
     const recentlyUsed: Array<{
       id: string;
-      level: string;
+      level: LearningLevel;
       count: number;
       streak: number;
       lastUsed: number;
     }> = [];
 
-    for (const usage of this.usage.values()) {
-      byLevel[usage.level]++;
+    const now = Date.now();
+    let dueCount = 0;
+
+    for (const record of this.records.values()) {
+      const level = intervalToLevel(record);
+      byLevel[level]++;
+
+      if (record.nextReviewDue <= now && record.totalUses > 0) {
+        dueCount++;
+      }
+
+      // Calculate streak from reviews
+      let streak = 0;
+      for (let i = record.reviews.length - 1; i >= 0; i--) {
+        if (record.reviews[i].quality >= 3) streak++;
+        else break;
+      }
+
       recentlyUsed.push({
-        id: usage.id,
-        level: usage.level,
-        count: usage.count,
-        streak: usage.streak,
-        lastUsed: usage.lastUsed
+        id: record.id,
+        level,
+        count: record.totalUses,
+        streak,
+        lastUsed: record.lastUsed
       });
     }
 
-    // Sort by lastUsed descending
     recentlyUsed.sort((a, b) => b.lastUsed - a.lastUsed);
 
     return {
-      total: this.usage.size,
+      total: this.records.size,
       mastered: byLevel.mastered,
+      dueForReview: dueCount,
       recentlyUsed: recentlyUsed.slice(0, 10),
       byLevel
     };
