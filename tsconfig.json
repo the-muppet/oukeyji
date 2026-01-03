@@ -13,6 +13,6 @@
     "resolveJsonModule": true,
     "types": ["node", "mocha", "vscode"]
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/assets/placeholder.svg"],
   "exclude": ["node_modules", ".vscode-test"]
 }
