@@ -34,10 +34,6 @@ export class LearningTracker {
     this.load();
   }
 
-  // ===========================================================================
-  // Persistence
-  // ===========================================================================
-
   private load(): void {
     const stored = this.context.globalState.get<Record<string, SpacedRepetitionRecord>>(
       LearningTracker.STORAGE_KEY,
@@ -53,10 +49,6 @@ export class LearningTracker {
     });
     this.context.globalState.update(LearningTracker.STORAGE_KEY, obj);
   }
-
-  // ===========================================================================
-  // Core API
-  // ===========================================================================
 
   /**
    * Records a shortcut usage with quality inference.
@@ -87,10 +79,6 @@ export class LearningTracker {
     }
     return record;
   }
-
-  // ===========================================================================
-  // Queries
-  // ===========================================================================
 
   /** Gets the full record for a shortcut. */
   getRecord(shortcutId: string): SpacedRepetitionRecord | undefined {
@@ -134,10 +122,6 @@ export class LearningTracker {
       .sort((a, b) => a.nextReviewDue - b.nextReviewDue);
   }
 
-  // ===========================================================================
-  // Mutations
-  // ===========================================================================
-
   /** Demotes a shortcut (user forgot it). */
   demote(shortcutId: string): void {
     const record = this.records.get(shortcutId);
@@ -159,10 +143,6 @@ export class LearningTracker {
     this.records.clear();
     this.save();
   }
-
-  // ===========================================================================
-  // Statistics
-  // ===========================================================================
 
   /** Gets statistics for the dashboard. */
   getStats(): {
