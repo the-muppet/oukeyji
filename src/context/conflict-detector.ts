@@ -20,6 +20,8 @@ export interface KeybindingEntry {
   isNegation: boolean;    // True if command starts with '-' (removal)
 }
 
+
+/** Represents a conflict for a specific key combination. */
 export interface KeyConflict {
   key: string;
   bindings: KeybindingEntry[];
@@ -36,9 +38,38 @@ export interface KeybindingMap {
 }
 
 /**
+ * Gets the path to the VS Code installation directory.
+ * Used to locate default keybindings file.
+*/
+function getVSCodeInstallPath(): string {
+  // Get the path to the VS Code installation directory
+  const execDir = path.dirname(process.execPath);
+  // Windows path
+  const winPath = path.join(execDir, 'resources', 'app', 'out', 'vs', 'workbench', 'services', 'keybinding', 'browser');
+
+  if (fs.existsSync(winPath)) {
+    return winPath;
+  }
+  
+  // macOS: Code.exe is inside .app bundle
+  const macPath = path.join(execDir, '..', 'Resources', 'app', 'out', 'vs', 'workbench', 'services', 'keybinding', 'browser');
+  if (fs.existsSync(macPath)) {
+    return macPath;
+  }
+
+  // Linux: similar structure
+  const linuxPath = path.join(execDir, 'resources', 'app', 'out', 'vs', 'workbench', 'services', 'keybinding', 'browser');
+  if (fs.existsSync(linuxPath)) {
+    return linuxPath;
+  }
+  
+  return '';
+}
+
+/**
  * Detects and analyzes keybinding conflicts across all sources.
  * Caches results and refreshes on configuration changes.
- */
+*/
 export class ConflictDetector {
   private cache: KeybindingMap | null = null;
   private readonly disposables: vscode.Disposable[] = [];
@@ -60,7 +91,9 @@ export class ConflictDetector {
     this.cache = null;
   }
 
-  /** Builds or returns cached keybinding map with conflict analysis. */
+  /**
+   * Builds or returns cached keybinding map with conflict analysis.
+  */
   async getKeybindingMap(): Promise<KeybindingMap> {
     if (this.cache) return this.cache;
 
@@ -69,9 +102,9 @@ export class ConflictDetector {
 
     // Collect from all sources
     const allBindings = [
-      ...this.getDefaultBindings(),
+      ...await this.getDefaultBindings(),
       ...await this.getUserBindings(),
-      ...this.getExtensionBindings()
+      ...await this.getExtensionBindings()
     ];
 
     // Index by key and command
@@ -101,7 +134,7 @@ export class ConflictDetector {
   /**
    * Gets conflict information for a specific key combination.
    * Returns null if key has no bindings.
-   */
+  */
   async getConflict(key: string): Promise<KeyConflict | null> {
     const map = await this.getKeybindingMap();
     const normalizedKey = this.normalizeKey(key);
@@ -111,7 +144,7 @@ export class ConflictDetector {
   /**
    * Gets all bindings for a command.
    * Useful for showing "this command is also bound to X, Y, Z".
-   */
+  */
   async getBindingsForCommand(command: string): Promise<KeybindingEntry[]> {
     const map = await this.getKeybindingMap();
     return map.byCommand.get(command) ?? [];
@@ -120,7 +153,7 @@ export class ConflictDetector {
   /**
    * Gets the effective binding for a key in a given context.
    * Evaluates 'when' clauses against current editor state.
-   */
+  */
   async getEffectiveBinding(
     key: string,
     context?: { languageId?: string; hasSelection?: boolean; inDiffEditor?: boolean }
@@ -142,21 +175,48 @@ export class ConflictDetector {
 
   /**
    * Returns a summary of all detected conflicts for display.
-   */
+  */
   async getAllConflicts(): Promise<KeyConflict[]> {
     const map = await this.getKeybindingMap();
     return Array.from(map.conflicts.values()).filter(c => c.hasConflict);
   }
 
-  // --- Private methods ---
+  async getDefaultBindings(): Promise<KeybindingEntry[]>{
+    const vscodePath = getVSCodeInstallPath();
+    if (!vscodePath) return [];
 
-  private getDefaultBindings(): KeybindingEntry[] {
-    // VS Code doesn't expose default keybindings directly via API
-    // We could parse from the installation, but for now return empty
-    // Users see defaults via the keyboard shortcuts UI anyway
-    return [];
+    // The defaults are in this compiled file
+    const registryPath = path.join(
+      vscodePath,
+      'resources/app/out/vs/workbench/services/keybinding/browser/keyboardLayouts/layout.contribution.js'
+    );
+
+    if (!fs.existsSync(registryPath)) return [];
+
+    const content = fs.readFileSync(registryPath, 'utf-8');
+
+    // Extract keybinding definitions via regex
+    const bindings: KeybindingEntry[] = [];
+
+    // fragile but workable
+    const pattern = /\{\s*key:\s*['"]([^'"]+)['"]\s*,\s*command:\s*['"]([^'"]+)['"]/g;
+    let match;
+
+    while ((match = pattern.exec(content)) !== null) {
+      bindings.push({
+        key: match[1],
+        command: match[2],
+        source: 'default',
+        isNegation: false
+      });
+    }
+
+    return bindings;
   }
 
+  /**
+   * Gets all user-defined keybindings.
+  */
   private async getUserBindings(): Promise<KeybindingEntry[]> {
     const results: KeybindingEntry[] = [];
 
@@ -190,7 +250,10 @@ export class ConflictDetector {
     return results;
   }
 
-  private getExtensionBindings(): KeybindingEntry[] {
+  /**
+   * Gets all extension-defined keybindings.
+  */
+  private async getExtensionBindings(): Promise<KeybindingEntry[]|[]> {
     const results: KeybindingEntry[] = [];
 
     for (const ext of vscode.extensions.all) {
@@ -214,10 +277,12 @@ export class ConflictDetector {
         }
       }
     }
-
     return results;
   }
 
+  /**
+   * Gets possible paths to user keybindings.json based on platform.
+  */
   private getKeybindingsJsonPaths(): string[] {
     const paths: string[] = [];
     
@@ -240,6 +305,9 @@ export class ConflictDetector {
     return paths;
   }
 
+  /** 
+   * Parses JSONC content, ignoring comments.
+  */
   private parseJsonc(content: string): any[] {
     // Remove comments (// and /* */)
     const cleaned = content
@@ -254,8 +322,10 @@ export class ConflictDetector {
     }
   }
 
+  /** 
+   * Normalizes a key combination string for consistent comparison.
+  */
   private normalizeKey(key: string): string {
-    // Normalize key format: lowercase, consistent modifier order
     return key
       .toLowerCase()
       .split('+')
@@ -272,6 +342,9 @@ export class ConflictDetector {
       .join('+');
   }
 
+  /** 
+   * Analyzes conflicts in the keybinding map.
+  */
   private analyzeConflicts(bindings: Map<string, KeybindingEntry[]>): Map<string, KeyConflict> {
     const conflicts = new Map<string, KeyConflict>();
 
@@ -315,6 +388,9 @@ export class ConflictDetector {
     return conflicts;
   }
 
+  /**
+   * Picks the most specific binding from a list, based on source and when clause.
+  */
   private pickMostSpecific(bindings: KeybindingEntry[]): KeybindingEntry | null {
     if (bindings.length === 0) return null;
 
@@ -334,6 +410,9 @@ export class ConflictDetector {
     return sorted[0];
   }
 
+  /** 
+   * Evaluates a when clause against provided context.
+  */
   private evaluateWhen(when: string | undefined, context?: {
     languageId?: string;
     hasSelection?: boolean;
@@ -364,6 +443,7 @@ export class ConflictDetector {
     return true;
   }
 
+  /** Disposes event listeners. */
   dispose(): void {
     this.disposables.forEach(d => d.dispose());
   }
